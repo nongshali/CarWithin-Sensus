@@ -29,9 +29,18 @@ final class TailingH264Decoder {
     /// JPEG mirror passes false so 30 FPS CarPlay video is decoded in hardware.
     private let preferSoftware: Bool
 
+    /// Original signature kept intact: `NinebotOutput` passes `TailingH264Decoder.init(configuration:output:failure:)` as a function reference.
+    convenience init(
+        configuration: Data,
+        output: @escaping (CVPixelBuffer) -> Void,
+        failure: @escaping (Error) -> Void
+    ) throws {
+        try self.init(configuration: configuration, preferSoftware: true, output: output, failure: failure)
+    }
+
     init(
         configuration: Data,
-        preferSoftware: Bool = true,
+        preferSoftware: Bool,
         output: @escaping (CVPixelBuffer) -> Void,
         failure: @escaping (Error) -> Void
     ) throws {
