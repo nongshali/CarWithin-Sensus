@@ -158,6 +158,37 @@ struct ReceiverConfiguration {
         return result
     }
 
+    /// Global (non-link-local, non-loopback) IPv6 address of en0, for `http://[addr]:port`.
+    static func wifiIPv6Address() -> String? {
+        localIPv6Addresses(interface: "en0").first
+    }
+
+    static func localIPv6Addresses(interface: String? = nil) -> [String] {
+        var first: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&first) == 0 else { return [] }
+        defer { freeifaddrs(first) }
+        var result: [String] = []
+        var current = first
+        while let entry = current {
+            defer { current = entry.pointee.ifa_next }
+            let name = String(cString: entry.pointee.ifa_name)
+            guard interface == nil || interface == name,
+                  let address = entry.pointee.ifa_addr, address.pointee.sa_family == UInt8(AF_INET6),
+                  entry.pointee.ifa_flags & UInt32(IFF_UP) != 0,
+                  entry.pointee.ifa_flags & UInt32(IFF_LOOPBACK) == 0 else { continue }
+            var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+            if getnameinfo(address, socklen_t(address.pointee.sa_len), &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST) == 0 {
+                let value = String(cString: host)
+                let lower = value.lowercased()
+                // Skip loopback, link-local (needs a scope id the car cannot use) and IPv4-mapped.
+                if lower == "::1" || lower.hasPrefix("fe80:") || lower.hasPrefix("::ffff:") { continue }
+                if name == "en0" { result.insert(value, at: 0) }
+                else { result.append(value) }
+            }
+        }
+        return result
+    }
+
     static func persistentDeviceID() -> String {
         if let existing = UserDefaults.standard.string(forKey: "receiverDeviceID") { return existing }
         var random = [UInt8](repeating: 0, count: 6)

@@ -361,6 +361,8 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private let airPlayRoutePicker = AVRoutePickerView()
     private let airPlayRetryButton = UIButton(type: .system)
     private let browserURLLabel = UILabel()
+    private let browserIPv6Label = UILabel()
+    private let browserIPv6CopyButton = UIButton(type: .system)
     private let browserViewersLabel = UILabel()
     private let browserCopyButton = UIButton(type: .system)
     private let bluetoothSetupSwitch = UISwitch()
@@ -949,6 +951,18 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         browserCopyButton.setContentCompressionResistancePriority(.required, for: .horizontal)
         let urlRow = UIStackView(arrangedSubviews: [browserURLLabel, browserCopyButton])
         urlRow.spacing = 10; urlRow.alignment = .center
+        browserIPv6Label.font = .monospacedSystemFont(ofSize: 13, weight: .regular)
+        browserIPv6Label.adjustsFontSizeToFitWidth = true; browserIPv6Label.minimumScaleFactor = 0.65
+        browserIPv6Label.textColor = .secondaryLabel
+        browserIPv6CopyButton.configuration = .tinted()
+        browserIPv6CopyButton.configuration?.image = UIImage(systemName: "doc.on.doc")
+        browserIPv6CopyButton.configuration?.imagePadding = 6
+        browserIPv6CopyButton.setTitle(CWL("复制"), for: .normal)
+        browserIPv6CopyButton.addTarget(self, action: #selector(copyIPv6VideoURL), for: .touchUpInside)
+        browserIPv6CopyButton.setContentHuggingPriority(.required, for: .horizontal)
+        browserIPv6CopyButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        let ipv6Row = UIStackView(arrangedSubviews: [browserIPv6Label, browserIPv6CopyButton])
+        ipv6Row.spacing = 10; ipv6Row.alignment = .center
         secureBrowserURLLabel.font = browserURLLabel.font
         secureBrowserURLLabel.adjustsFontSizeToFitWidth = true; secureBrowserURLLabel.minimumScaleFactor = 0.65
         secureBrowserCopyButton.configuration = .tinted()
@@ -977,6 +991,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         browserCard.addArrangedSubview(browserHeader)
         browserCard.addArrangedSubview(caption(CWL("兼容模式（HTTP）")))
         browserCard.addArrangedSubview(urlRow)
+        browserCard.addArrangedSubview(ipv6Row)
         browserCard.addArrangedSubview(secureBrowserDisclosure)
         browserCard.addArrangedSubview(secureBrowserRow)
         browserCard.addArrangedSubview(browserViewersLabel)
@@ -1766,6 +1781,11 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         guard let address = browserAddress, let browserPort else { return nil }
         return "http://\(address):\(browserPort)"
     }
+    /// IPv6 form of the HTTP address; only exists when the Wi-Fi network hands out a global IPv6.
+    private var browserIPv6URL: String? {
+        guard let address = ReceiverConfiguration.wifiIPv6Address(), let browserPort else { return nil }
+        return "http://[\(address)]:\(browserPort)"
+    }
     private var localBrowserURL: URL? {
         browserPort.flatMap { URL(string: "http://127.0.0.1:\($0)/") }
     }
@@ -1817,6 +1837,12 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         let unavailable = CWL("未连接 Wi-Fi")
         browserURLLabel.text = browserURL ?? (browserPort == nil ? CWL("HTTP 端口无效") : unavailable)
         browserCopyButton.isEnabled = browserURL != nil
+        if let ipv6 = browserIPv6URL {
+            browserIPv6Label.text = CWL("IPv6：") + ipv6
+        } else {
+            browserIPv6Label.text = CWL("IPv6：当前网络没有全局 IPv6（手机热点通常只有 IPv4）")
+        }
+        browserIPv6CopyButton.isEnabled = browserIPv6URL != nil
         secureBrowserURLLabel.text = secureBrowserURL ?? (browserPortError == nil ? unavailable : CWL("请检查 HTTPS 端口"))
         secureBrowserCopyButton.isEnabled = secureBrowserURL != nil
     }
@@ -1890,6 +1916,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         refreshVideoOutputSummary()
     }
     @objc private func copyVideoURL() { copy(browserURL, button: browserCopyButton) }
+    @objc private func copyIPv6VideoURL() { copy(browserIPv6URL, button: browserIPv6CopyButton) }
     @objc private func copySecureVideoURL() { copy(secureBrowserURL, button: secureBrowserCopyButton) }
     private func copy(_ url: String?, button: UIButton) {
         guard let url else { return }
