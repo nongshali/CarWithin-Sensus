@@ -1,0 +1,100 @@
+name: Build unsigned IPA
+
+# 在 GitHub 的 macOS 机器上生成工程并编译出未签名 ipa，下载后用 Sideloadly / AltStore / 爱思等
+# 工具用自己的 Apple ID 重签安装。
+#
+# 本仓库 = CarWithin 源码（上游 1.2.2）+ 旧浏览器 / 车机 QtWebKit1 适配：
+#   - 浏览器输出自动分流：无 MSE / H.264 时跳 /legacy/ JPEG 镜像页（ES5）
+#   - /legacy/video 裸 H.264 <video> 测试页
+#   - 配合车机 MyCarPlay AV2 的 window.__hostTouch 整段手势转发
+#
+# MFi 身份材料（certificate.p7b / leaf.cer / private.x963）决定本机 CarPlay 能否连上：
+#   仓库为 private，三个文件 base64 后存在仓库 Secrets：
+#     MFI_P7B_B64 / MFI_CER_B64 / MFI_X963_B64
+#   本地取 base64：openssl base64 -A -in certificate.p7b
+#   身份材料不进仓库（.gitignore 已忽略 App/BundledIdentity/），构建时临时写入。
+#
+# 只手动触发：需要出新 ipa 时显式 dispatch（gh workflow run build-ipa.yml）。
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    # 私有仓库拿不到 arm64 的 macos-14/15 runner，固定 Intel 镜像 macos-15-intel
+    # （与 CarWithin-HaoJue 仓库同一可用配置）。
+    runs-on: macos-15-intel
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Stage MFi identity
+        env:
+          P7B: ${{ secrets.MFI_P7B_B64 }}
+          CER: ${{ secrets.MFI_CER_B64 }}
+          X963: ${{ secrets.MFI_X963_B64 }}
+        run: |
+          set -euo pipefail
+          mkdir -p App/BundledIdentity
+          if [ -z "${P7B:-}" ] || [ -z "${CER:-}" ] || [ -z "${X963:-}" ]; then
+            echo "::error::缺少 MFI Secrets（MFI_P7B_B64 / MFI_CER_B64 / MFI_X963_B64），没有身份材料连不上车机 CarPlay"
+            exit 1
+          fi
+          printf '%s' "$P7B"  | openssl base64 -d -A -out App/BundledIdentity/certificate.p7b
+          printf '%s' "$CER"  | openssl base64 -d -A -out App/BundledIdentity/leaf.cer
+          printf '%s' "$X963" | openssl base64 -d -A -out App/BundledIdentity/private.x963
+          ls -l App/BundledIdentity
+          test "$(wc -c < App/BundledIdentity/private.x963)" -eq 97
+
+      - name: Generate Xcode project
+        run: python3 Tools/generate_project.py
+
+      - name: Resolve version
+        run: |
+          set -euo pipefail
+          # 版本号唯一来源是 App/Info.plist 的 CFBundleShortVersionString；
+          # 构建号从 30（上游 1.2.2 的构建号）起加上 Actions 运行序号，保证每次都比上一版大。
+          VERSION=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' App/Info.plist)
+          BUILD=$((30 + ${{ github.run_number }}))
+          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUILD" App/Info.plist
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "APP_BUILD=$BUILD" >> "$GITHUB_ENV"
+          echo "版本 ${VERSION}，构建号 ${BUILD}（run_number=${{ github.run_number }}）"
+
+      - name: Build (unsigned, iphoneos)
+        run: |
+          set -euo pipefail
+          xcodebuild -project TDSCarKit.xcodeproj -scheme TDSCarKit \
+            -configuration Release -sdk iphoneos -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            PRODUCT_BUNDLE_IDENTIFIER=com.nongshalei.carwithinsensus \
+            build
+
+      - name: Package IPA
+        run: |
+          set -euo pipefail
+          APP=build/Build/Products/Release-iphoneos/TDSCarKit.app
+          test -d "$APP"
+          # MFi 身份材料必须被拷进 app bundle 根目录，否则 CarPlay 连不上
+          for f in certificate.p7b leaf.cer private.x963; do
+            test -s "$APP/$f" || { echo "::error::app 包里缺少 $f"; exit 1; }
+          done
+          cmp -s "$APP/certificate.p7b" App/BundledIdentity/certificate.p7b
+          cmp -s "$APP/leaf.cer" App/BundledIdentity/leaf.cer
+          cmp -s "$APP/private.x963" App/BundledIdentity/private.x963
+          PLIST="$APP/Info.plist"
+          echo "Bundle ID : $(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$PLIST")"
+          echo "显示名    : $(/usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "$PLIST")"
+          echo "版本      : $(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$PLIST") ($(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$PLIST"))"
+          test -d "$APP/PlugIns/ProjectionWidget.appex" || { echo "::error::缺少 ProjectionWidget 扩展"; exit 1; }
+          rm -rf Payload && mkdir Payload
+          cp -R "$APP" Payload/
+          zip -qry "CarWithin-$VERSION-b$APP_BUILD-unsigned.ipa" Payload
+          unzip -l "CarWithin-$VERSION-b$APP_BUILD-unsigned.ipa" | head -30
+          echo "IPA_NAME=CarWithin-$VERSION-b$APP_BUILD-unsigned.ipa" >> "$GITHUB_ENV"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CarWithin-${{ env.VERSION }}-b${{ env.APP_BUILD }}
+          path: ${{ env.IPA_NAME }}
+          if-no-files-found: error
